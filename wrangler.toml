@@ -1,0 +1,12 @@
+name = "invest-mcp"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+routes = [{ pattern = "invest.yygq.me/mcp*", zone_name = "yygq.me" }]
+workers_dev = false
+preview_urls = false
+minify = true
+
+[vars]
+INVEST_HUB_BASE = "https://invest.yygq.me"
+A_STOCK_API_BASE = "https://stock-api.yygq.me"

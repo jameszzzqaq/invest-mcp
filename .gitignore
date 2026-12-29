@@ -1,0 +1,10 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+worker-configuration.d.ts
+dist/
+coverage/
+portfolio*.y*ml
+!skills/invest-portfolio-advisor/references/portfolio.example.yaml
+*.log

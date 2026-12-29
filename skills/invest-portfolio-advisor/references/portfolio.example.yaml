@@ -1,0 +1,29 @@
+example: true
+asof: "2026-12-28"
+unit: percent
+targets:
+  cn_growth: [5, 20]
+  cn_broad: [15, 35]
+  cn_dividend: [5, 20]
+  us_equity: [5, 25]
+  gold_commodity: [0, 15]
+  bonds: [5, 25]
+  cash: [5, 20]
+positions:
+  - {code: "DEMO-GROWTH", group: cn_growth, weight: 10}
+  - {code: "DEMO-BROAD-A", group: cn_broad, weight: 15}
+  - {code: "DEMO-BROAD-B", group: cn_broad, weight: 10}
+  - {code: "DEMO-DIV", group: cn_dividend, weight: 15}
+  - {code: "DEMO-US", group: us_equity, weight: 15}
+  - {code: "DEMO-GOLD", group: gold_commodity, weight: 10}
+  - {code: "DEMO-BOND", group: bonds, weight: 15}
+  - {code: "CASH", group: cash, weight: 10}
+discipline:
+  max_security_pct: 20
+  min_cash_pct: 5
+  step_pp: 2
+  no_chasing: true
+  pause_add_if_premium_pct_above: 1
+privacy:
+  allow_symbol_queries: false
+  approved_symbols: []
