@@ -6,6 +6,8 @@ const health = await fetch(endpoint.href + "/health", {
   signal: AbortSignal.timeout(10000),
 });
 assert.equal(health.status, 200);
+assert.equal(health.headers.get("x-content-type-options"), "nosniff");
+assert.equal(health.headers.get("referrer-policy"), "no-referrer");
 assert.equal(
   ((await health.json()) as { service: string }).service,
   "invest-mcp",

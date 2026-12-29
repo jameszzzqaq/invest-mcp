@@ -29,10 +29,11 @@ export function capabilities(tier: Tier) {
     : [...tiers.public, ...tiers.personal];
 }
 export async function status(env: Env, tier: Tier, nocache: boolean) {
+  const bypass = tier === "personal" && nocache;
   const data = await hub(
     env,
-    "/_status.json" + (nocache ? "?nocache=1" : ""),
-    nocache ? 0 : 60,
+    "/_status.json" + (bypass ? "?nocache=1" : ""),
+    bypass ? 0 : 60,
   );
   if (!Object.keys(object(data.dashboards)).length)
     throw new Error("状态文件缺少 dashboards");
@@ -40,6 +41,7 @@ export async function status(env: Env, tier: Tier, nocache: boolean) {
     ...data,
     dashboards: object(data.dashboards),
     checked_at: data.checked_at,
+    nocache_applied: bypass,
     tier,
     capabilities: capabilities(tier),
   };

@@ -83,11 +83,14 @@ async function route(request: Request, env: Env) {
 export default {
   async fetch(request: Request, env: Env) {
     const origin = allowedOrigin(request, env);
-    if (!origin)
-      return Response.json({ error: "Forbidden origin" }, { status: 403 });
-    const response = await route(request, env);
+    const response = origin
+      ? await route(request, env)
+      : Response.json({ error: "Forbidden origin" }, { status: 403 });
+    response.headers.set("X-Content-Type-Options", "nosniff");
+    response.headers.set("Referrer-Policy", "no-referrer");
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("Vary", "Origin, Authorization");
+    if (!origin) return response;
     response.headers.set("Access-Control-Allow-Origin", origin);
     response.headers.set("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
     response.headers.set(

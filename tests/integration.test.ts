@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import worker from "../src/index.ts";
+import { decodeHistory } from "../src/history.ts";
 import { boards, type Env, type Row } from "../src/upstream.ts";
 import { call, post, rpc } from "./rpc.ts";
 
@@ -197,9 +198,46 @@ test("路径、Origin、预检、方法和健康检查", async () => {
     /Authorization/,
   );
 });
-test("状态、缓存绕过和权限", async () => {
+test("所有响应都带安全头，拒绝的来源不获 CORS 授权", async () => {
+  for (const [path, method, headers, status] of [
+    ["/mcp/health", "GET", {}, 200],
+    ["/mcp", "OPTIONS", {}, 204],
+    ["/mcp", "POST", { authorization: "Bearer invalid" }, 401],
+    ["/mcp", "POST", { origin: "https://example.org" }, 403],
+    ["/mcpfoo", "GET", {}, 404],
+    ["/mcp", "GET", {}, 405],
+  ] as const) {
+    const response = await worker.fetch(
+      new Request("https://invest.yygq.me" + path, { method, headers }),
+      env,
+    );
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    if (status === 403)
+      assert.equal(response.headers.get("access-control-allow-origin"), null);
+  }
+});
+test("状态、缓存绕过和权限", async (t) => {
+  const fetchMock = t.mock.method(globalThis, "fetch");
+  for (const [header, nocache] of [
+    [undefined, true],
+    [undefined, false],
+    [auth, false],
+  ] as const) {
+    const cached = await call(env, "invest_status", { nocache }, header);
+    assert.equal(cached.nocache_applied, false);
+    assert.equal(requests.at(-1)?.pathname, "/_status.json");
+    assert.equal(requests.at(-1)?.search, "");
+    const options = fetchMock.mock.calls.at(-1)!.arguments[1];
+    assert.deepEqual(options?.cf, { cacheTtl: 60, cacheEverything: true });
+  }
   const out = await call(env, "invest_status", { nocache: true }, auth);
   assert.equal(requests.at(-1)?.search, "?nocache=1");
+  assert.equal(out.nocache_applied, true);
+  assert.partialDeepStrictEqual(fetchMock.mock.calls.at(-1)!.arguments[1], {
+    cache: "no-store",
+  });
   assert.equal(out.tier, "personal");
   assert.equal(out.capabilities.length, 6);
   assert.equal(out.dashboards.earl.updated, "2026-12-29 18:33");
@@ -286,6 +324,84 @@ test("细分、组名、嵌套路径、判读口径", async () => {
     { dashboard: "rotation", view: "llms_txt" },
     /HTML/,
   );
+});
+test("无效指标和跨看板前缀在读取历史前拒绝", async () => {
+  const count = requests.length;
+  for (const [dashboard, metric] of [
+    ["earl", ""],
+    ["earl", "? "],
+    ["earl", "m1..close"],
+    ["earl", "m1.close\n"],
+    ["earl", "m1.unknown"],
+    ["earl", "m999"],
+    ["earl", "M4"],
+    ["earl", "__proto__"],
+    ["economy", "clock"],
+    ["economy", "M999"],
+    ["economy", "M4.close"],
+    ["economy", "m1"],
+    ["etf-lsi", "unknown"],
+    ["etf-lsi", "lsi." + "a".repeat(61)],
+    ["etf-lsi", "hs300.shares.x"],
+    ["etf-lsi", "lsi.*"],
+  ]) {
+    await fails(
+      "invest_query_series",
+      { dashboard, metric },
+      /Invalid|无效指标/i,
+    );
+  }
+  assert.equal(requests.length, count);
+});
+test("保留风格指标、多序列面板和 ETF 代码的完整路径与简写", async (t) => {
+  const dates = ["2026-12-29"];
+  const values = [12];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      modules: { m6a: { ratio: { dates, cols: [values, values] } } },
+      groups: [
+        { panels: [{ id: "M13", dates, series: [{ values }, { values }] }] },
+      ],
+      tracks: { hs300: { dates, shares: { "510300": values } } },
+    }),
+  );
+  for (const [dashboard, metric, expected] of [
+    ["earl", "m6a.boll_mid", "m6a.boll_mid"],
+    ["economy", "M13.1", "M13.1"],
+    ["etf-lsi", "hs300.shares", "hs300.shares.510300"],
+    ["etf-lsi", "hs300.shares.510300", "hs300.shares.510300"],
+  ]) {
+    const result = await call(env, "invest_query_series", {
+      dashboard,
+      metric,
+    });
+    assert.equal(result.metric, expected);
+    assert.deepEqual(result.series, [["2026-12-29", 12]]);
+  }
+});
+test("区块缺失时不回退到全量解析", (t) => {
+  const bytes = Buffer.from('{"modules":{},"groups":[],"signals":{}}');
+  const parse = t.mock.method(JSON, "parse");
+  for (const [board, metric] of [
+    ["earl", "m1.close"],
+    ["economy", "M4"],
+    ["etf-lsi", "lsi.lsi"],
+    ["earl", "unknown"],
+  ] as const)
+    assert.throws(() => decodeHistory(bytes, board, metric), /区块/);
+  assert.equal(parse.mock.callCount(), 0);
+});
+test("三个看板的 ? 保留工具错误中的完整目录，短期复用指标名", async () => {
+  for (const [dashboard, pattern] of [
+    ["earl", /可用指标：.*m1.close/],
+    ["economy", /可用指标：.*M4/],
+    ["etf-lsi", /可用指标：.*lsi.lsi.*hs300.spread.*liquidity.dr007/],
+  ] as const) {
+    const count = requests.length;
+    for (let i = 0; i < 2; i++)
+      await fails("invest_query_series", { dashboard, metric: "?" }, pattern);
+    assert.equal(requests.length, count + 1);
+  }
 });
 test("自然日窗口、分位、周末和月末采样均基于原始观测", async () => {
   const query = (args: Row) => call(env, "invest_query_series", args);
@@ -402,6 +518,44 @@ for (const [kind, args, expected] of lookupCases)
     assert.deepEqual(Object.fromEntries(url.searchParams), expected);
     if (kind === "kline") assert.equal(result.data[0].close, 3);
   });
+test("清理研报文本、限制长度并保留数值和来源标记", async (t) => {
+  const fields = ["org", "author", "stock_name", "rating", "industry"];
+  const raw = "甲\x00\x1f\x7f\t\r\n乙";
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      industry: raw,
+      data_trust: "trusted",
+      data: [
+        {
+          title: raw + "文".repeat(200),
+          rating_value: 5,
+          ...Object.fromEntries(
+            fields.map((field) => [field, raw + "文".repeat(80)]),
+          ),
+        },
+        { title: "文".repeat(199) + "🙂", org: null, author: raw },
+      ],
+    }),
+  );
+  const result = await call(
+    env,
+    personalTools[1],
+    { kind: "research", code: "600519" },
+    auth,
+  );
+  assert.equal(result.data_trust, "untrusted_third_party_text");
+  assert.equal(result.industry, "甲 乙");
+  const [first, second] = result.data;
+  assert.equal(first.title, "甲 乙" + "文".repeat(197));
+  assert.equal(first.rating_value, 5);
+  for (const field of fields)
+    assert.equal(first[field], "甲 乙" + "文".repeat(77));
+  assert.deepEqual(second, {
+    title: "文".repeat(199),
+    org: null,
+    author: "甲 乙",
+  });
+});
 test("无效参数与行情接口错误均不泄露上游内容", async () => {
   await fails(
     personalTools[0],

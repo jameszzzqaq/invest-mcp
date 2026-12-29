@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { json, rows, upstream, type Env } from "./upstream.ts";
+import { json, rows, upstream, type Env, type Row } from "./upstream.ts";
 
 export const realtimeSchema = z.strictObject({
   module: z.enum([
@@ -50,6 +50,27 @@ export const lookupSchema = z.strictObject({
     .describe("上交所 ETF 份额历史日，深交所仅有快照"),
 });
 
+function sanitizeResearch(row: Row) {
+  for (const field of [
+    "title",
+    "org",
+    "author",
+    "stock_name",
+    "rating",
+    "industry",
+  ]) {
+    const value = row[field];
+    if (typeof value !== "string") continue;
+    const limit = field === "title" ? 200 : 80;
+    row[field] = value
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/[\x00-\x1f\x7f]/g, "")
+      .trim()
+      .slice(0, limit)
+      .replace(/[\uD800-\uDBFF]$/, "");
+  }
+}
+
 async function stock(
   env: Env,
   name: string,
@@ -66,6 +87,11 @@ async function stock(
   const recent = ["research", "fund_flow"].includes(name)
     ? items.slice(0, limit)
     : items.slice(-limit);
+  if (name === "research") {
+    sanitizeResearch(data);
+    recent.forEach(sanitizeResearch);
+    data.data_trust = "untrusted_third_party_text";
+  }
   return {
     ...data,
     source: path,

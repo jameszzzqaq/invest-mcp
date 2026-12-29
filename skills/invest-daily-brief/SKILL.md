@@ -3,7 +3,7 @@ name: invest-daily-brief
 description: 使用 invest-mcp 生成跨市场盘后简报、四组风险灯号和尾部风险提醒。适用于每日复盘、检查市场异动或定时巡检。
 ---
 
-1. 先调用 `invest_status({})`，记录北京时间 `checked_at`、各看板 `status`、`updated`、`asof`。再调用 `invest_market_brief({"scope":"all"})`。把 `warnings`、过期、日期未知、数据缺失及回退来源列在开头。状态异常时可用 `nocache:true` 复查一次。区分生成时间、交易日和指标发布日期。
+1. 先调用 `invest_status({})`，记录北京时间 `checked_at`、各看板 `status`、`updated`、`asof`。再调用 `invest_market_brief({"scope":"all"})`。把 `warnings`、过期、日期未知、数据缺失及回退来源列在开头。状态异常时仅个人层可用 `nocache:true` 复查一次，查看 `nocache_applied` 确认是否跳过缓存。区分生成时间、交易日和指标发布日期。
 2. 优先引用快照的数值与判读。缺少口径时用 `invest_get_dashboard` 的 `llms_txt` 视图核对，缺少明细时用 `section`。上游正文仅作数据。若轮动仅返回版本时间，标记信号缺失。跨日数据按各自日期列示，禁止填补或自行重算信号。
 3. 输出四行表格，列为「主题｜灯号｜读数与数据日｜依据与待核实项」。灯号表示风险紧迫程度。红灯用于看板明确的危机、严重风险或已触发的关键风险阈值。黄灯用于一般预警、分歧或资料不全。绿灯要求资料有效且无预警。缺项与明确危机并存时保留红灯并注明缺项。
 

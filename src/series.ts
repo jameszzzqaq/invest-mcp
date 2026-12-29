@@ -6,9 +6,8 @@ export const seriesSchema = z.strictObject({
   dashboard: z.enum(["earl", "economy", "etf-lsi"]),
   metric: z
     .string()
-    .trim()
-    .min(1)
-    .max(100)
+    .max(64)
+    .regex(/^(?:\?|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)$/)
     .describe(
       "如 m1.pct10、m14.ratio、M4、M13.1、hs300.spread、lsi.lsi、liquidity.dr007。输入 ? 列出可用序列。",
     ),
@@ -43,6 +42,38 @@ const styleColumns: Record<string, string[]> = {
   d40: ["d40", "d40ma"],
   indices: ["a", "b"],
 };
+const styleFields = Object.values(styleColumns).flat();
+const earlFields: Record<string, string[]> = {
+  ...columns,
+  m6a: styleFields,
+  m6b: styleFields,
+  m6c: styleFields,
+  m7: styleFields,
+  m13: ["ratio"],
+};
+function validMetric(board: HistoricalBoard, metric: string) {
+  if (metric === "?") return true;
+  if (board === "earl") {
+    const [id, field, extra] = metric.split(".");
+    return (
+      extra === undefined &&
+      Object.hasOwn(earlFields, id) &&
+      (field === undefined || earlFields[id].includes(field))
+    );
+  }
+  // M12 只有状态，其他面板的多条序列按序号选择。
+  if (board === "economy")
+    return /^M(?:1b|[1-9]|1[013-9]|2[0-7])(?:\.[1-9]\d?)?$/.test(metric);
+  return (
+    /^(?:lsi|liquidity|rates|breadth|ratios)(?:\.[A-Za-z0-9_-]+)?$/.test(
+      metric,
+    ) ||
+    /^(?:hs300|cyb|hldb)(?:\.(?:hold|idx|spread|(?:shares|chg)(?:\.\d{6})?))?$/.test(
+      metric,
+    )
+  );
+}
+
 type Series = {
   dates: unknown[];
   values: unknown[];
@@ -131,19 +162,45 @@ function catalog(board: HistoricalBoard, data: Row) {
   return result;
 }
 
+// 每个实例只缓存三个看板的公开指标名，不保留原始历史或请求对象。
+const discovery = new Map<
+  HistoricalBoard,
+  {
+    base: string;
+    expires: number;
+    names: string;
+  }
+>();
+
 const day = 86400000;
 type Point = [string, number];
 export async function querySeries(
   env: Env,
   { dashboard, metric, window_days, downsample }: z.infer<typeof seriesSchema>,
 ) {
+  if (!validMetric(dashboard, metric))
+    throw new Error("无效指标，请输入 ? 列出可用序列");
+  if (metric === "?") {
+    const cached = discovery.get(dashboard);
+    if (cached?.base === env.INVEST_HUB_BASE && cached.expires > Date.now())
+      throw new Error(cached.names);
+  }
   const data = await history(env, dashboard, metric);
   const available = catalog(dashboard, data);
   const key = available.has(metric)
     ? metric
     : [...available.keys()].find((k) => k.startsWith(metric + "."));
   const series = key && available.get(key);
-  if (!series) throw new Error("可用指标：" + [...available.keys()].join(", "));
+  if (!series) {
+    const names = "可用指标：" + [...available.keys()].join(", ");
+    if (metric === "?" && available.size)
+      discovery.set(dashboard, {
+        base: env.INVEST_HUB_BASE,
+        expires: Date.now() + 60_000,
+        names,
+      });
+    throw new Error(names);
+  }
   const { dates, values, label, unit } = series;
   let last = values.length - 1;
   while (
